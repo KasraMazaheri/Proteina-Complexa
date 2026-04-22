@@ -203,6 +203,36 @@ class Proteina(L.LightningModule):
 
         return nn_out
 
+    def predict_clean(
+        self,
+        batch: dict,
+        mode: Literal["full", "ucond"] = "full",
+        n_recycle: int = 0,
+    ) -> tuple[dict[str, torch.Tensor], dict[str, dict[str, torch.Tensor]]]:
+        """Predict clean samples in product space for the requested mode.
+
+        This is the Complexa-native analogue of the older Proteina
+        ``predict_clean(batch)`` interface used by the SiD reference code.
+        It keeps the current model shell and flow-matcher abstractions intact:
+        the NN is evaluated through ``predict_for_sampling()``, then clean
+        sample predictions are recovered via the product-space flow matcher.
+
+        Args:
+            batch: Batch containing ``x_t``, ``t``, ``mask``, and any
+                conditioning features required by the current model.
+            mode: ``"full"`` or ``"ucond"``.
+            n_recycle: Recycling steps for the NN forward pass.
+
+        Returns:
+            Tuple ``(x_1_pred, nn_out)`` where ``x_1_pred`` is a dict keyed by
+            data modality (e.g. ``bb_ca``, ``local_latents``) and ``nn_out`` is
+            the raw NN output augmented with clean-sample predictions.
+        """
+        nn_out = self.predict_for_sampling(batch, mode=mode, n_recycle=n_recycle)
+        nn_out = self.fm.nn_out_add_clean_sample_prediction(batch=batch, nn_out=nn_out)
+        x_1_pred = {data_mode: nn_out[data_mode]["x_1"] for data_mode in self.fm.data_modes}
+        return x_1_pred, nn_out
+
     def skip_forward_pass(self, batch: dict, batch_idx: int):
         """
         Skips the forward pass and returns 0.
@@ -564,6 +594,120 @@ class Proteina(L.LightningModule):
         self.inf_cfg = inf_cfg
         self.nn_ag = nn_ag
 
+    def _distilled_enabled(self) -> bool:
+        dist_cfg = getattr(self.inf_cfg, "distilled", None)
+        return bool(dist_cfg and dist_cfg.get("enabled", False))
+
+    def _validate_distilled_search_support(self) -> None:
+        """Guard against search algorithms that rely on FM partial rollouts.
+
+        SID-style few-step generation uses an iterative re-noising loop over
+        clean predictions, not the flow-matcher's incremental
+        ``partial_simulation()`` semantics. ``single-pass`` and ``best-of-n``
+        remain compatible because they only call ``generate()``. Checkpointed
+        lookahead search algorithms need explicit future adaptation.
+        """
+        if not self._distilled_enabled():
+            return
+        search_cfg = getattr(self.inf_cfg, "search", {})
+        algorithm = search_cfg.get("algorithm", "single-pass") if search_cfg else "single-pass"
+        if algorithm not in {"single-pass", "best-of-n"}:
+            raise NotImplementedError(
+                "SID-style distilled generation currently supports only "
+                "'single-pass' and 'best-of-n'. "
+                f"Received search.algorithm={algorithm!r}."
+            )
+
+    @torch.no_grad()
+    def generate_distilled(self, batch: dict) -> dict[str, torch.Tensor]:
+        """Run SID-style few-step generation via iterative re-noising.
+
+        The reference SiD_Protein implementation does not use the teacher's
+        ODE/SDE rollout directly. Instead, it repeatedly:
+
+        1. samples fresh reference noise,
+        2. interpolates between that noise and the current clean estimate,
+        3. predicts a new clean estimate.
+
+        For Complexa we keep the same high-level procedure, but derive the
+        per-modality times from the current FM sampling schedule so binder CA
+        coordinates and local latent variables stay aligned with the target
+        repo's conventions.
+        """
+        from proteinfoundation.distillation.sid_utils import build_distilled_t, get_distilled_step_indices
+
+        dist_cfg = self.inf_cfg.distilled
+        teacher_nsteps = int(self.inf_cfg.args.nsteps)
+        student_nsteps = int(dist_cfg.nsteps)
+        start_step = int(dist_cfg.get("start_step", 30))
+        end_step = int(dist_cfg.get("end_step", teacher_nsteps))
+        noise_scale = float(dist_cfg.get("noise_scale", 0.45))
+        self_cond = bool(dist_cfg.get("self_cond", False))
+        n_recycle = int(dist_cfg.get("n_recycle", 0))
+
+        mask = batch["mask"]
+        nsamples, n = mask.shape
+        device = mask.device
+
+        ts, _gt = self.fm.sample_schedule(
+            nsteps=teacher_nsteps,
+            sampling_model_args=self.inf_cfg.model,
+        )
+        step_indices = get_distilled_step_indices(
+            teacher_nsteps=teacher_nsteps,
+            student_nsteps=student_nsteps,
+            start_step=start_step,
+            end_step=end_step,
+        )
+
+        # Use sampled reference tensors to infer the correct per-modality
+        # shapes, then zero them for the initial clean estimate.
+        x_reference = self.fm.sample_noise(
+            n=n,
+            shape=(nsamples,),
+            device=device,
+            mask=mask,
+        )
+        x_clean = {data_mode: torch.zeros_like(x_reference[data_mode]) for data_mode in self.fm.data_modes}
+
+        for step_num, step_idx in enumerate(step_indices):
+            t = build_distilled_t(
+                ts=ts,
+                step_idx=step_idx,
+                batch_size=nsamples,
+                device=device,
+                n_distilled_steps=len(step_indices),
+            )
+            x_0 = self.fm.sample_noise(
+                n=n,
+                shape=(nsamples,),
+                device=device,
+                mask=mask,
+            )
+            x_0 = {data_mode: noise_scale * x_0[data_mode] for data_mode in self.fm.data_modes}
+
+            batch["x_t"] = self.fm.interpolate(
+                x_0=x_0,
+                x_1=x_clean,
+                t=t,
+                mask=mask,
+            )
+            batch["t"] = t
+            batch["mask"] = mask
+
+            if step_num > 0 and self_cond:
+                batch["x_sc"] = x_clean
+            elif "x_sc" in batch:
+                batch.pop("x_sc")
+
+            x_clean, _nn_out = self.predict_clean(
+                batch=batch,
+                mode="full",
+                n_recycle=n_recycle,
+            )
+
+        return x_clean
+
     def generate(self, batch: dict) -> dict:
         """
         Runs a single generation pass with the current configuration.
@@ -574,6 +718,10 @@ class Proteina(L.LightningModule):
         Returns:
             gen_samples: Dictionary with generated samples for each data mode
         """
+        if self._distilled_enabled():
+            self._validate_distilled_search_support()
+            return self.generate_distilled(batch)
+
         self_cond = self.inf_cfg.args.self_cond
         nsteps = self.inf_cfg.args.nsteps
         guidance_w = self.inf_cfg.args.get("guidance_w", 1.0)
@@ -606,6 +754,7 @@ class Proteina(L.LightningModule):
 
     def _get_search_instance(self):
         """Return cached search instance, re-creating only if algorithm changed."""
+        self._validate_distilled_search_support()
         search_algorithm = getattr(self.inf_cfg, "search", {}).get("algorithm", "single-pass")
         if (
             not hasattr(self, "_search_instance")

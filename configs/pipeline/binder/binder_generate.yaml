@@ -113,6 +113,23 @@ refinement:
     helix_binder: -0.3   # encourage helical binder (negative = encourage)
 
 # =============================================================================
+# SID-style distilled generation
+# =============================================================================
+# When enabled, generation uses a separate few-step clean-prediction loop
+# instead of the standard flow-matching sampler. The base model checkpoint
+# fields at the top level still point to the teacher/reference Complexa model
+# and autoencoder; the distilled checkpoint overlays the trainable weights.
+distilled:
+  enabled: false
+  checkpoint_path: null
+  nsteps: 16
+  start_step: 30
+  end_step: 400
+  noise_scale: 0.45
+  self_cond: false
+  n_recycle: 0
+
+# =============================================================================
 # Post-generation filtering (used by filter.py)
 # =============================================================================
 filter:

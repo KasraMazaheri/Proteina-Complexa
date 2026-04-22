@@ -1,0 +1,38 @@
+# Distilled protein-binder inference pipeline.
+#
+# This keeps the standard teacher/reference checkpoint pair at the top level
+# (model + autoencoder) and overlays a distilled SID checkpoint for few-step
+# generation via generation.distilled.checkpoint_path.
+
+defaults:
+  - pipeline/binder/binder_generate@generation
+  - pipeline/binder/binder_evaluate@_global_
+  - pipeline/binder/binder_analyze@_global_
+  - _self_
+
+run_name: search_binder_local_distilled
+ckpt_path: ./ckpts
+ckpt_name: complexa.ckpt
+autoencoder_ckpt_path: ./ckpts/complexa_ae.ckpt
+
+ncpus_: 24
+seed: 5
+gen_njobs: 1
+eval_njobs: 1
+
+generation:
+  search:
+    algorithm: single-pass
+  distilled:
+    enabled: true
+    checkpoint_path: ./ckpts/complexa_sid_binder_16step.pt
+    nsteps: 16
+    start_step: 30
+    end_step: 400
+    noise_scale: 0.45
+    self_cond: false
+    n_recycle: 0
+
+hydra:
+  run:
+    dir: ./logs/hydra_outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}

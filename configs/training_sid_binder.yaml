@@ -1,0 +1,43 @@
+run_name: sid_binder_mvp
+output_root: ./store_distill
+
+teacher_ckpt_path: ./ckpts
+teacher_ckpt_name: complexa.ckpt
+autoencoder_ckpt_path: ./ckpts/complexa_ae.ckpt
+
+seed: 42
+
+hardware:
+  accelerator: gpu
+  ngpus_per_node_: 1
+  nnodes_: 1
+  ncpus_per_task_train_: 8
+
+defaults:
+  - dataset: unified/ted_dimers
+  - pipeline/model_sampling@model_sampling
+  - _self_
+
+distillation:
+  nsteps: 16
+  start_step: 30
+  end_step: 400
+  noise_scale: 0.45
+  alpha: 1.2
+
+  fake_score_lr: 1.0e-5
+  generator_lr: 1.0e-5
+  weight_decay: 0.0
+  grad_clip_norm: 1.0
+  ema_decay: 0.999
+
+  max_steps: 1000
+  log_every_n_steps: 10
+  checkpoint_every_n_steps: 100
+
+  self_cond: false
+  n_recycle: 0
+
+  modality_weights:
+    bb_ca: 1.0
+    local_latents: 1.0

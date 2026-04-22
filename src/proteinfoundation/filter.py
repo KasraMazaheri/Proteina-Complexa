@@ -80,7 +80,7 @@ def setup(
 
 @hydra.main(
     version_base=None,
-    config_path="../configs",
+    config_path="../../configs",
     config_name="inference_base",
 )
 def main(cfg):

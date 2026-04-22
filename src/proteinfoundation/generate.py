@@ -83,6 +83,7 @@ def validate_checkpoint_paths(cfg: dict) -> None:
     ckpt_dir = cfg.get("ckpt_path")
     ckpt_name = cfg.get("ckpt_name")
     ae_ckpt_path = cfg.get("autoencoder_ckpt_path")
+    distilled_cfg = cfg.get("generation", {}).get("distilled") if cfg.get("generation") else None
 
     errors = []
 
@@ -108,6 +109,15 @@ def validate_checkpoint_paths(cfg: dict) -> None:
         elif not os.access(ae_ckpt_path, os.R_OK):
             errors.append(f"autoencoder_ckpt_path is not readable: {ae_ckpt_path}")
 
+    if distilled_cfg and distilled_cfg.get("enabled"):
+        distilled_ckpt = distilled_cfg.get("checkpoint_path")
+        if distilled_ckpt is None:
+            errors.append("generation.distilled.checkpoint_path must be set when generation.distilled.enabled=true")
+        elif not os.path.isfile(distilled_ckpt):
+            errors.append(f"Distilled checkpoint does not exist: {distilled_ckpt}")
+        elif not os.access(distilled_ckpt, os.R_OK):
+            errors.append(f"Distilled checkpoint is not readable: {distilled_ckpt}")
+
     if errors:
         for err in errors:
             logger.error(err)
@@ -117,6 +127,8 @@ def validate_checkpoint_paths(cfg: dict) -> None:
     logger.info(f"Checkpoint validated: {ckpt_file}")
     if ae_ckpt_path:
         logger.info(f"Autoencoder checkpoint validated: {ae_ckpt_path}")
+    if distilled_cfg and distilled_cfg.get("enabled"):
+        logger.info(f"Distilled checkpoint validated: {distilled_cfg.get('checkpoint_path')}")
 
 
 def check_cfg_validity(cfg_data: dict, cfg_sample_args: dict) -> None:
@@ -227,6 +239,25 @@ def load_ckpt_n_configure_inference(cfg: dict) -> Proteina:
         lora.mark_only_lora_as_trainable(model, bias=cfg["lora"]["train_bias"])
         ckpt = torch.load(ckpt_file, map_location="cpu", weights_only=False)
         model.load_state_dict(ckpt["state_dict"], strict=False)  # Set strict=False here too
+
+    # Optional distilled overlay: instantiate the standard Complexa model shell
+    # from the teacher checkpoint, then replace the trainable weights with the
+    # few-step student weights saved by the SID distillation entrypoint.
+    distilled_cfg = cfg.get("generation", {}).get("distilled")
+    if distilled_cfg and distilled_cfg.get("enabled"):
+        distilled_ckpt_path = distilled_cfg.get("checkpoint_path")
+        if distilled_ckpt_path is None:
+            raise ValueError("generation.distilled.checkpoint_path must be set when distilled generation is enabled")
+        logger.info(f"Loading distilled student weights from {distilled_ckpt_path}")
+        distilled_ckpt = torch.load(distilled_ckpt_path, map_location="cpu", weights_only=False)
+        state_dict = distilled_ckpt.get("student_state_dict")
+        if state_dict is None:
+            raise KeyError(f"Distilled checkpoint at {distilled_ckpt_path} does not contain 'student_state_dict'")
+        missing, unexpected = model.load_state_dict(state_dict, strict=False)
+        if missing:
+            logger.warning(f"Missing keys when loading distilled weights: {missing}")
+        if unexpected:
+            logger.warning(f"Unexpected keys when loading distilled weights: {unexpected}")
 
     # Set inference variables and potentially load autoguidance
     nn_ag = load_ag_ckpt(cfg.generation.args)
@@ -532,7 +563,7 @@ def save_rewards_to_csv(df: pd.DataFrame, root_path: str, config_name: str, job_
 
 @hydra.main(
     version_base=None,
-    config_path="../configs",
+    config_path="../../configs",
     config_name="inference_base",
 )
 def main(cfg):
