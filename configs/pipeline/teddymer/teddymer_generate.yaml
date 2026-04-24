@@ -1,0 +1,78 @@
+# Teddymer Synthetic Binder Generation - Pipeline Parameters
+#
+# Sub-config for generate_teddymer_binders.py.
+# Loaded at the root level via the top-level configs/teddymer_generate.yaml,
+# which also merges pipeline/model_sampling (args, model, n_recycle).
+#
+# Override any value on the CLI, e.g.:
+#   python generate_teddymer_binders.py \
+#       data.metadata_file=/path/to/ted_dimers.parquet \
+#       generation.n_targets=500 \
+#       args.nsteps=400
+
+# =============================================================================
+# Data source
+# Exactly one of data.metadata_file or data.structures_dir must be set.
+# =============================================================================
+data:
+  metadata_file: null         # Path to parquet/CSV with columns 'path' and 'example_id'
+  structures_dir: null        # Directory of Teddymer CIF/PDB files (alternative to metadata_file)
+  teddymer_ids_file: assets/data/teddymer_valid_ids.txt
+  chunk: null                 # Integer 0-39: load ted_dimers_chunk_{N:02d}.parquet and process all entries
+
+# =============================================================================
+# Generation parameters
+# =============================================================================
+generation:
+  n_targets: 100              # Number of unique target proteins to sample from Teddymer
+  n_binders_per_target: 1    # Number of binders to generate per target (1 = same name as input)
+  batch_size: 8               # Samples per GPU forward pass
+
+# =============================================================================
+# Output
+# =============================================================================
+output_dir: ./synthetic_binders
+
+# =============================================================================
+# Search algorithm
+# =============================================================================
+search:
+  algorithm: single-pass  # Options: single-pass, best-of-n, beam-search, fk-steering, mcts
+  max_batch_size: ${..generation.batch_size}
+  reward_threshold: null
+
+  # Shared step checkpoints for search algorithms
+  step_checkpoints: [0, 100, 200, 300, 400]
+
+  # Algorithm-specific settings
+  best_of_n:
+    replicas: 2
+
+  beam_search:
+    n_branch: 4
+    beam_width: 4
+    keep_lookahead_samples: true
+    save_intermediate_states: false
+
+  fk_steering:
+    n_branch: 4
+    beam_width: 4
+    temperature: 0.1
+    keep_lookahead_samples: true
+
+  mcts:
+    n_simulations: 20
+    exploration_prob: 0.5
+    exploration_constant: 1.0
+    keep_lookahead_samples: true
+
+# =============================================================================
+# Refinement
+# =============================================================================
+refinement:
+  algorithm: null  # Options: null, sequence_hallucination
+
+# =============================================================================
+# Reward model (null = no scoring, generation only)
+# =============================================================================
+reward_model: null

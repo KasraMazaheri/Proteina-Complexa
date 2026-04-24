@@ -1,0 +1,47 @@
+# Teddymer Synthetic Binder Generation
+#
+# Top-level Hydra config for generate_teddymer_binders.py.
+# Merges model sampling parameters (schedules, steps) and Teddymer-specific
+# pipeline parameters (data source, generation settings, search, refinement)
+# all at the root level so they are passed directly to configure_inference.
+#
+# Usage:
+#   # From parquet metadata:
+#   python generate_teddymer_binders.py \
+#       data.metadata_file=/path/to/ted_dimers.parquet
+#
+#   # From a directory of CIF/PDB files:
+#   python generate_teddymer_binders.py \
+#       data.structures_dir=/path/to/teddymer_structures
+#
+#   # Override any parameter:
+#   python generate_teddymer_binders.py \
+#       data.metadata_file=/path/to/ted_dimers.parquet \
+#       generation.n_targets=500 \
+#       generation.n_binders_per_target=10 \
+#       args.nsteps=400 \
+#       search.algorithm=best-of-n
+
+defaults:
+  - /pipeline/model_sampling@_here_              # args, model, n_recycle
+  - /pipeline/teddymer/teddymer_generate@_here_  # data, generation, search, refinement, reward_model
+  - _self_
+
+# =============================================================================
+# Checkpoint paths
+# =============================================================================
+ckpt_path: ./ckpts
+ckpt_name: complexa.ckpt
+autoencoder_ckpt_path: ./ckpts/complexa_ae.ckpt
+
+# =============================================================================
+# Reproducibility
+# =============================================================================
+seed: 42
+
+# =============================================================================
+# Hydra
+# =============================================================================
+hydra:
+  run:
+    dir: ./logs/hydra_outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}

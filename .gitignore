@@ -102,3 +102,10 @@ tests/test_eval_generated/
 .vscode-server/
 .claude.json*
 params
+
+# Teddymer dataset (large binary data, not tracked)
+assets/target_data/latent_train_parquet_files/teddymer_structures/
+synthetic_binders/
+test_generation_output/
+slurm-*.out
+teddymer_structures.tar.gz
