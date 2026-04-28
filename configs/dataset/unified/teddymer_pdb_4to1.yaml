@@ -1,0 +1,85 @@
+# Combined Teddymer + PDB multimer dataset at 4:1 ratio
+# Matches the training data mixture reported in the Proteina-Complexa paper.
+#
+# Uses MixedSampler via the train: pattern so 80% of steps draw from Teddymer
+# and 20% from PDB regardless of dataset sizes.
+# Batch size / num_workers come from cfg_exp.dataloader.train.
+
+train:
+  teddymer:
+    probability: 0.8
+    dataset:
+      _target_: proteinfoundation.datasets.structure_data.StructureDataset
+      metadata_file: /home/gridsan/mmorsy/proteins_project/Proteina-Complexa/synthetic_binders/chunk_00/synthetic.parquet
+      base_dir: ""
+      path_column: path
+      id_column: example_id
+      atom37_transforms:
+        - _target_: proteinfoundation.datasets.transforms.CoordsToNanometers
+        - _target_: proteinfoundation.datasets.transforms.GlobalRotationTransform
+        - _target_: proteinfoundation.datasets.transforms.CroppingTransform2
+          crop_size: 500
+          interface_threshold: 8.0
+          dist_mode: "bb_ca"
+          data_mode: "all-atom"
+          binder_min_length: 1
+          binder_max_length: 250
+          binder_padding_length: 0
+          target_min_length: 50
+          target_spatial_crop_threshold: 15.0
+          max_num_target_chains: -1
+          fixed_binder_chain: "B"
+        - _target_: proteinfoundation.datasets.transforms.ContactTransform
+          cutoff: 8.0
+          min_perc: 0.0
+          max_perc: 0.2
+          contact_prob: 1.0
+          contact_dropout_prob: 0.5
+          hotspot_dropout_prob: 0.5
+        - _target_: proteinfoundation.datasets.transforms.OpenFoldFrameTransform
+        - _target_: proteinfoundation.datasets.transforms.ChainBreakPerResidueTransform
+        - _target_: proteinfoundation.datasets.transforms.CenteringTransform
+          center_mode: "target"
+          data_mode: "all-atom"
+        - _target_: proteinfoundation.datasets.transforms.ExtractTargetCoordinatesTransform
+          compact_mode: true
+        - _target_: proteinfoundation.datasets.transforms.FilterTargetResiduesTransform
+
+  pdb:
+    probability: 0.2
+    dataset:
+      _target_: proteinfoundation.datasets.structure_data.StructureDataset
+      metadata_file: /home/gridsan/mmorsy/proteins_project/Proteina-Complexa/synthetic_binders/chunk_01/synthetic.parquet
+      base_dir: ""
+      path_column: path
+      id_column: example_id
+      atom37_transforms:
+        - _target_: proteinfoundation.datasets.transforms.CoordsToNanometers
+        - _target_: proteinfoundation.datasets.transforms.GlobalRotationTransform
+        - _target_: proteinfoundation.datasets.transforms.CroppingTransform2
+          crop_size: 500
+          interface_threshold: 8.0
+          dist_mode: "bb_ca"
+          data_mode: "all-atom"
+          binder_min_length: 1
+          binder_max_length: 250
+          binder_padding_length: 0
+          target_min_length: 50
+          target_spatial_crop_threshold: 15.0
+          max_num_target_chains: -1
+          fixed_binder_chain: "B"
+        - _target_: proteinfoundation.datasets.transforms.ContactTransform
+          cutoff: 8.0
+          min_perc: 0.0
+          max_perc: 0.2
+          contact_prob: 1.0
+          contact_dropout_prob: 0.5
+          hotspot_dropout_prob: 0.5
+        - _target_: proteinfoundation.datasets.transforms.OpenFoldFrameTransform
+        - _target_: proteinfoundation.datasets.transforms.ChainBreakPerResidueTransform
+        - _target_: proteinfoundation.datasets.transforms.CenteringTransform
+          center_mode: "target"
+          data_mode: "all-atom"
+        - _target_: proteinfoundation.datasets.transforms.ExtractTargetCoordinatesTransform
+          compact_mode: true
+        - _target_: proteinfoundation.datasets.transforms.FilterTargetResiduesTransform

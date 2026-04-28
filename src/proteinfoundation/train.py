@@ -157,28 +157,31 @@ def load_data_module(cfg_exp, is_cluster_run: bool) -> tuple:
             recursively_instantiate_datasets_and_samplers,
             simple_dataloader,
         )
+        from proteinfoundation.datasets.structure_data import make_collate_fn
 
         log_info(f"Data config {cfg_data}")
 
         # Instantiate datasets and samplers
         dataset_and_sampler = recursively_instantiate_datasets_and_samplers(cfg_data.train)
 
-        # Create dataloader
+        # Create dataloader using the atom37-aware collate (not atomworks_pad_batch)
         train_loader = simple_dataloader(
             dataset=dataset_and_sampler["dataset"],
             loader_cfg=cfg_exp.dataloader["train"],
+            collate_fn=make_collate_fn(),
         )
 
-        # Return a simple namespace-like object that has train_dataloader
-        class AtomworksDataModule:
+        # Wrap in a LightningDataModule so trainer.fit() recognises it
+        import lightning as _L
+
+        class AtomworksDataModule(_L.LightningDataModule):
             def __init__(self, train_loader):
+                super().__init__()
                 self._train_loader = train_loader
 
             def train_dataloader(self):
                 return self._train_loader
 
-            def val_dataloader(self):
-                return None
 
         datamodule = AtomworksDataModule(train_loader)
         return cfg_data, datamodule

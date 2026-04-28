@@ -10,21 +10,21 @@
 ### ### ### ### ### ### ###
 
 
-run_name: laproteina_afdb_proteina_512_direct_4_no_pdbidx-batch_5-tip_atoms-v2
+run_name: synthetic_data_finetuning
 
 hardware:
-  ncpus_per_task_train_: 24  # Number of CPUs per tast during training
-  ncpus_per_task_prepro_: 32  # Number of CPUs used for data preprocessing run
+  ncpus_per_task_train_: 2  # Number of CPUs per tast during training
+  ncpus_per_task_prepro_: 2  # Number of CPUs used for data preprocessing run
   accelerator: gpu
   ngpus_per_node_: 8  # Number of GPUs per node
-  nnodes_: 6  # Number of nodes
+  nnodes_: 1  # Number of nodes
 
 ### ### ### ### ### ### ###
 
 defaults:
-  - nn: local_latents_score_nn_160M
+  - nn: local_latents_score_nn_160M_binder
   - generation: validation_local_latents    # specify all arguments for validation
-  - dataset: unified/genie2_motif
+  - dataset: unified/teddymer_pdb_4to1
   - _self_
 
 
@@ -46,7 +46,7 @@ product_flowmatcher:
 
 # If an autoencoder is used, specify the path to the checkpoint
 # autoencoder_ckpt_path: /path/to/autoencoder/checkpoint.ckpt
-autoencoder_ckpt_path: null
+autoencoder_ckpt_path: ./ckpts/complexa_ae.ckpt
 
 # Loss
 loss:
@@ -80,7 +80,15 @@ loss:
   # max_dist_boundary: 1.0  # Given by nanometer
 
 # Precision
-force_precision_f32: False  # If false will use bf16-mixed precision
+force_precision_f32: True  # If false will use bf16-mixed precision
+
+# Dataloader params for atomworks train: dataset pattern (used when dataset config has train: key)
+dataloader:
+  train:
+    dataloader_params:
+      batch_size: 2
+      num_workers: ${hardware.ncpus_per_task_train_}
+      pin_memory: true
 
 # Training
 training:

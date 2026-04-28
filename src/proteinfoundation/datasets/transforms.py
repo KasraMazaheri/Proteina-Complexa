@@ -484,6 +484,7 @@ class CroppingTransform2(BaseTransform):
         target_min_length: int = 50,
         enforce_target_min_length: bool = False,
         max_num_target_chains: int = -1,  # -1 for no limit
+        fixed_binder_chain: str | None = None,  # e.g. "B" — always use this chain as binder
     ):
         """
         Args:
@@ -510,6 +511,7 @@ class CroppingTransform2(BaseTransform):
         self.target_min_length = target_min_length
         self.enforce_target_min_length = enforce_target_min_length
         self.max_num_target_chains = max_num_target_chains
+        self.fixed_binder_chain = fixed_binder_chain
         assert self.binder_min_length >= 2 * self.binder_padding_length + 1, (
             "binder_min_length must be >= 2 * binder_padding_length + 1"
         )
@@ -530,35 +532,42 @@ class CroppingTransform2(BaseTransform):
                 int(chain_indices.max()),
             ]
 
-        # get interface residues, and residue-wise distances: (n_res, n_res)
-        interface_residues, min_dist_per_res = self._get_interface_residues(graph)
-        # filter out interface residues that are from too short chains
-        chain_of_interface_residues = asym_id[interface_residues]
-        binder_candidate_seed_residues = interface_residues[
-            chain_lens[chain_of_interface_residues] >= self.binder_min_length
-        ]
-
-        if len(binder_candidate_seed_residues) == 0:
-            # Select the top k residues in min_dist_per_res and generate the chain_of_interface_residues
-            k = min(10, min_dist_per_res.shape[0])  # or another value for k as appropriate
-            # Get the indices of the k smallest min_dist_per_res values (i.e., closest interface residues)
-            topk_vals, topk_indices = torch.topk(min_dist_per_res, k, largest=False)
-            interface_residues = topk_indices
+        # Select binder chain: fixed if specified, otherwise random from interface residues.
+        if self.fixed_binder_chain is not None:
+            # graph.chain_id is a list of per-residue chain letter strings;
+            # asym_id holds the corresponding integer indices. Find the integer
+            # index that corresponds to the requested chain letter.
+            chain_id_strs = getattr(graph, "chain_id", None)
+            if chain_id_strs is not None:
+                binder_chain_id = next(
+                    (int(asym_id[i]) for i, c in enumerate(chain_id_strs) if c == self.fixed_binder_chain),
+                    int(asym_id.max()),  # fallback: last chain
+                )
+            else:
+                binder_chain_id = int(asym_id.max())
+        else:
+            # Compute interface residues only when needed (random chain selection path).
+            interface_residues, min_dist_per_res = self._get_interface_residues(graph)
             chain_of_interface_residues = asym_id[interface_residues]
             binder_candidate_seed_residues = interface_residues[
                 chain_lens[chain_of_interface_residues] >= self.binder_min_length
             ]
-            # raise ValueError(f"No binder candidate seed residues found for pdb: {graph.id}")
-            logger.warning(
-                f"No binder candidate seed residues found for pdb: {graph.id}, using top {k} interface residues as binder candidate seed residues, with min interface distance: {topk_vals.min().item():.2f}A"
-            )
-
-        # randomly select a binder seed residue from interface residues
-        try:
-            binder_seed_residue = random.choice(binder_candidate_seed_residues)
-        except Exception:
-            raise ValueError(f"No binder candidate seed residues found for pdb: {graph.pdb_id}")
-        binder_chain_id = int(asym_id[binder_seed_residue])
+            if len(binder_candidate_seed_residues) == 0:
+                k = min(10, min_dist_per_res.shape[0])
+                topk_vals, topk_indices = torch.topk(min_dist_per_res, k, largest=False)
+                interface_residues = topk_indices
+                chain_of_interface_residues = asym_id[interface_residues]
+                binder_candidate_seed_residues = interface_residues[
+                    chain_lens[chain_of_interface_residues] >= self.binder_min_length
+                ]
+                logger.warning(
+                    f"No binder candidate seed residues found for pdb: {graph.id}, using top {k} interface residues as binder candidate seed residues, with min interface distance: {topk_vals.min().item():.2f}A"
+                )
+            try:
+                binder_seed_residue = random.choice(binder_candidate_seed_residues)
+            except Exception:
+                raise ValueError(f"No binder candidate seed residues found for pdb: {graph.pdb_id}")
+            binder_chain_id = int(asym_id[binder_seed_residue])
 
         if (n_res - int(chain_lens[binder_chain_id])) < self.target_min_length and self.enforce_target_min_length:
             raise ValueError(f"Target chain too short for pdb: {graph.id}")
